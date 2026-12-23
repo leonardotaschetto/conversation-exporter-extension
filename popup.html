@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Conversation Exporter</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      width: 300px;
+      margin: 0;
+      padding: 16px;
+      font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: #1a1a1a;
+      background: #fff;
+    }
+    h1 { font-size: 16px; margin: 0 0 4px; }
+    p { margin: 0 0 14px; color: #555; font-size: 13px; }
+    label { display: block; margin: 0 0 6px; font-weight: 600; font-size: 13px; }
+    select, textarea {
+      width: 100%;
+      padding: 8px;
+      margin-bottom: 12px;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      font: inherit;
+      background: #fff;
+    }
+    textarea { min-height: 72px; resize: vertical; }
+    .check {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+      font-weight: 400;
+      margin-bottom: 14px;
+      cursor: pointer;
+    }
+    .check input { margin-top: 2px; }
+    button {
+      width: 100%;
+      padding: 10px;
+      border: 0;
+      border-radius: 8px;
+      background: #2563eb;
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: .55; cursor: wait; }
+    hr { border: 0; border-top: 1px solid #e5e5e5; margin: 18px 0; }
+    #status { margin-top: 12px; font-size: 13px; white-space: pre-wrap; }
+    #status.error { color: #b91c1c; }
+    #status.ok { color: #15803d; }
+  </style>
+</head>
+<body>
+  <h1>Exportar conversa</h1>
+  <p>Lê as mensagens da página atual e baixa tudo num arquivo. Tudo acontece localmente, no seu navegador.</p>
+
+  <label for="format">Formato do arquivo</label>
+  <select id="format">
+    <option value="md" selected>Markdown (.md)</option>
+    <option value="json">JSON (.json)</option>
+    <option value="txt">Texto puro (.txt)</option>
+  </select>
+
+  <label class="check">
+    <input type="checkbox" id="autoscroll" checked>
+    <span>Rolar a página antes, pra carregar a conversa inteira</span>
+  </label>
+
+  <button id="export">Exportar esta página</button>
+
+  <hr>
+
+  <label for="chat-message">Enviar mensagem no chat</label>
+  <textarea id="chat-message" placeholder="Digite a mensagem que a extensão vai enviar no chat desta página…"></textarea>
+  <button id="send-message" type="button">Enviar no chat</button>
+
+  <hr>
+
+  <label>Comando externo (host Dart)</label>
+  <p id="native-status">Verificando conexão com o host Dart…</p>
+  <button id="grant-pages" type="button" hidden>Permitir comando externo nas páginas</button>
+
+  <div id="status" role="status"></div>
+
+  <script src="shared.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

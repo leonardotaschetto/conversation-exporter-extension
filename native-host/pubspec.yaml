@@ -1,0 +1,7 @@
+name: conversation_exporter_host
+description: Native Messaging host em Dart da extensão Conversation Exporter. Expõe um endpoint HTTP local e repassa comandos pra extensão.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.0.0
