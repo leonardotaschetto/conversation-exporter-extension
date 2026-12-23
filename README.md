@@ -19,14 +19,81 @@ quando você clica na extensão. O comando externo precisa de uma permissão
 extra de páginas, que o painel pede uma vez, com um clique seu — sem ela,
 nenhum comando de fora consegue agir numa aba.
 
+## Caminho feliz (instalação completa)
+
+Pré-requisitos: um navegador Chromium (Chrome, Chromium, Brave, Edge…),
+[Git](https://git-scm.com/), Python 3 (só pra gerar os ícones) e o
+[Dart SDK](https://dart.dev/get-dart) no PATH (só pro host de comando
+externo; exportar e enviar pelo painel não precisam dele).
+
+1. **Clone o repositório** num lugar permanente — o navegador carrega a
+   extensão dessa pasta, então não apague depois:
+
+   ```bash
+   git clone https://github.com/leonardotaschetto/conversation-exporter-extension.git
+   cd conversation-exporter-extension
+   ```
+
+2. **Gere os ícones** (os PNGs não ficam versionados):
+
+   ```bash
+   python3 tools/generate_icons.py
+   ```
+
+   No Windows, use `py tools\generate_icons.py`.
+
+3. **Carregue a extensão**: abra `chrome://extensions`, ative o **Modo do
+   desenvolvedor**, clique em **Carregar sem compactação** e selecione a
+   pasta clonada. Opcional: fixe o **Conversation Exporter** na barra de
+   ferramentas.
+
+4. **Instale o host Dart** (compila e registra o Native Messaging):
+
+   ```bash
+   bash native-host/install/install-linux.sh    # Linux, sem sudo
+   bash native-host/install/install-macos.sh    # macOS
+   ```
+
+   No Windows:
+   `powershell -ExecutionPolicy Bypass -File native-host\install\install-windows.ps1`
+
+5. **Conceda a permissão de páginas**: abra a página do chat, clique no
+   botão da extensão e confira **"Host Dart conectado"** no painel. Clique
+   em **Permitir comando externo nas páginas** — é essa permissão única que
+   deixa o comando externo agir na aba sem você clicar na extensão antes.
+   Pra uso contínuo, configure também o token (ver
+   [Segurança](#segurança)) — sem ele, qualquer processo local pode falar
+   como você no chat.
+
+6. **Teste a ponte**:
+
+   ```bash
+   curl http://127.0.0.1:8765/health
+   # {"ok":true,"host":"dart","pendentes":0}
+   ```
+
+7. **Envie a primeira mensagem** (com a aba do chat aberta):
+
+   ```bash
+   curl -X POST http://127.0.0.1:8765/enviar-no-chat \
+        -H 'Content-Type: application/json' \
+        -d '{"texto": "olá, vim do terminal!"}'
+   # {"tipo":"resultado","id":"...","ok":true,"via":"botão de enviar",
+   #  "tabId":123,"titulo":"Muse","url":"https://..."}
+   ```
+
+Se os passos 6 e 7 responderam assim, está tudo de pé: painel, host,
+permissão e aba. Daí é só usar — os detalhes de cada parte estão nas
+seções abaixo.
+
 ## Instalar a extensão (sem compactar)
 
-Se você baixou o zip, descompacte `conversation-exporter-extension.zip`
-num lugar permanente (o Chrome carrega a extensão daquela pasta, então não
-apague). O zip já vem com os ícones.
+O canal principal é o clone do repositório, como no caminho feliz acima.
+Se você recebeu um zip da extensão, descompacte num lugar permanente e
+carregue aquela pasta do mesmo jeito; o zip já vem com os ícones.
 
-Se você clonou este repositório, gere os ícones antes de carregar a
-extensão — os PNGs não ficam versionados:
+Num clone, gere os ícones antes de carregar a extensão — os PNGs não ficam
+versionados:
 
 ```bash
 python3 tools/generate_icons.py
@@ -48,10 +115,10 @@ O ID da extensão é fixo — `nndpbiaghphiifikbankebnejmnkbkpe`, graças ao
 campo `key` do `manifest.json` — então o host Dart já vem configurado pra
 ele, carregue a extensão de onde carregar.
 
-Pra atualizar uma versão já instalada: atualize o clone (`git pull`) ou
-descompacte o zip novo por cima da pasta antiga, gere os ícones de novo se
-precisar, e clique no ícone de recarregar da extensão em
-`chrome://extensions`. Se o host Dart mudou na atualização, rode o
+Pra atualizar uma versão já instalada: atualize o clone (`git pull`),
+gere os ícones de novo se precisar, e clique no ícone de recarregar da
+extensão em `chrome://extensions`. Se o host Dart mudou na atualização,
+rode o
 instalador dele de novo também (ver abaixo) — é ele que compila e registra
 o executável novo.
 
@@ -69,6 +136,30 @@ o executável novo.
 
 Pra um arquivo que se atualiza no lugar, sem gerar um download novo a cada
 vez, use o comando externo `atualizar-exportacao` (abaixo).
+
+Um export em Markdown tem esta cara — é um bom teste de instalação:
+exporte uma conversa curta e confira se o arquivo segue este formato.
+
+```markdown
+# Minha Conversa Ágil
+
+- Fonte: https://...
+- Exportado em: 2026-12-23T08:00:00.000Z
+- Mensagens: 2
+
+## 1. Usuário
+
+Olá, vim do terminal!
+
+## 2. Assistente — 05:00
+
+Olá! Como posso ajudar?
+```
+
+Em JSON, o arquivo traz os mesmos dados estruturados (`title`, `url`,
+`exportedAt`, `method` e a lista `messages` com `index`, `speaker`,
+`timestamp` e `text`); em texto puro, o mesmo conteúdo sem a marcação
+Markdown.
 
 ## Enviar mensagem pelo painel
 
@@ -171,8 +262,16 @@ curl -X POST http://127.0.0.1:8765/enviar-no-chat \
 curl -X POST http://127.0.0.1:8765/enviar-no-chat -d 'texto puro também vai'
 ```
 
-A resposta traz `ok`, por onde enviou (`via`: botão de enviar, submit ou
-Enter) e em qual aba (`tabId`, `titulo`, `url`).
+Saída esperada quando dá certo:
+
+```json
+{"tipo":"resultado","id":"...","ok":true,"via":"botão de enviar","tabId":123,"titulo":"Muse","url":"https://..."}
+```
+
+`via` diz por onde enviou (botão de enviar, submit do formulário ou Enter)
+e `tabId`/`titulo`/`url` identificam a aba onde a mensagem caiu. Se algo
+falhar, volta `ok:false` com o motivo em `reason` — por exemplo, nenhuma
+aba de chat encontrada ou permissão de páginas faltando.
 
 #### Atualizar o arquivo de exportação
 
@@ -212,10 +311,22 @@ Campos aceitos (todos opcionais):
 - `rolar`: `false` pra não rolar a página antes de ler. `autoScroll` é
   aceito como apelido. Padrão: rola.
 
-A resposta traz `ok`, `arquivo` (caminho exato gravado), `nomeDoChat`,
-`bytes`, `mensagens`, `formato`, `titulo`, `url`, `metodo` (como as
-mensagens foram encontradas) e `exportadoEm`. O conteúdo da conversa em si
-não volta na resposta HTTP — ele vai só pro arquivo.
+Saída esperada quando dá certo:
+
+```json
+{"tipo":"resultado","id":"...","ok":true,"formato":"md","mensagens":42,"titulo":"Minha Conversa Ágil","url":"https://...","metodo":"message-elements","exportadoEm":"2026-12-23T08:00:00.000Z","tabId":123,"arquivo":"/home/voce/chat_Minha_Conversa_Agil","nomeDoChat":"Minha_Conversa_Agil","bytes":12345}
+```
+
+`arquivo` é o caminho exato gravado; `metodo` diz como as mensagens foram
+encontradas. O conteúdo da conversa em si não volta na resposta HTTP — ele
+vai só pro arquivo.
+
+> **Atenção à colisão de nomes:** como o arquivo deriva do título, dois
+> chats com o mesmo título (depois da limpeza de acentos/espaços) gravam
+> no **mesmo** `chat_<nome>` e um sobrescreve o outro. E se o título do
+> chat mudar, o próximo export vai pra um arquivo novo, com o nome novo —
+> o antigo fica onde estava. Pra separar chats homônimos ou fixar o nome,
+> mande `nomeDoChat` explícito no comando.
 
 #### Comando genérico e escolher a aba
 
@@ -277,15 +388,35 @@ Future<void> atualizarExportacao() async {
 ### Segurança
 
 O endpoint escuta só em `127.0.0.1`, então nada fora da sua máquina alcança
-ele — mas qualquer programa local alcança, e um comando local consegue
-mandar mensagem no seu chat. Se quiser trancar, crie um arquivo
-`native-host/build/token.txt` com um segredo qualquer e rode o instalador
-de novo (o host lê esse arquivo ao lado do executável, já que quem lança
-ele é o navegador, sem argumentos seus; no Flatpak/Snap o instalador copia
-o token junto da cópia do host). Com token, toda chamada precisa do header
-`X-Token` com o mesmo segredo. O host também aceita `--token` e a variável
-`HOST_TOKEN` quando lançado manualmente, e `--port`/`PORT` pra trocar a
-porta (padrão 8765).
+ele — mas qualquer programa local alcança. E o comando mais sensível não é
+ler a exportação: é o `/enviar-no-chat`. **Sem token, qualquer processo
+local pode falar como você no chat**, mandando mensagens na sua conta sem
+você ver. Por isso, pra uso contínuo, o token é a recomendação padrão —
+não um recurso avançado opcional. Sem token só faz sentido pra teste
+rápido, numa máquina em que você confia em tudo que roda.
+
+Pra trancar: crie um arquivo `native-host/build/token.txt` com um segredo
+qualquer (gere um com `openssl rand -hex 24`, por exemplo), rode o
+instalador de novo e recarregue a extensão. O host lê esse arquivo ao lado
+do executável, já que quem lança ele é o navegador, sem argumentos seus;
+no Flatpak/Snap o instalador copia o token junto da cópia do host, com
+permissão `600`. A partir daí, toda chamada precisa do header `X-Token`
+com o mesmo segredo:
+
+```bash
+curl http://127.0.0.1:8765/health -H "X-Token: $SEU_TOKEN"
+curl -X POST http://127.0.0.1:8765/enviar-no-chat \
+     -H "X-Token: $SEU_TOKEN" \
+     -H 'Content-Type: application/json' \
+     -d '{"texto": "olá, com token!"}'
+```
+
+Chamada sem token ou com token errado volta `401` com
+`{"ok":false,"reason":"Token ausente ou inválido (header X-Token)."}`.
+Guarde o segredo fora do repositório (o `.gitignore` já exclui
+`token.txt`). O host também aceita `--token` e a variável `HOST_TOKEN`
+quando lançado manualmente, e `--port`/`PORT` pra trocar a porta (padrão
+8765).
 
 Mesmo sem token, o `atualizar-exportacao` só grava no arquivo fixo
 `/home/<usuario>/chat_<nomeDoChat>` — o comando não escolhe caminho. E os
@@ -383,7 +514,9 @@ tmux kill-session -t meu-chat
 ```
 
 Popup e `bind-key` precisam de um cliente anexado; headless, chame os
-`curl` direto ou via `send-keys`.
+`curl` direto ou via `send-keys`. Se você configurou o token (recomendado,
+ver [Segurança](#segurança)), acrescente `-H "X-Token: $SEU_TOKEN"` nos
+`curl` dos binds e do script do popup.
 
 ## Como ela encontra as mensagens
 
@@ -413,6 +546,9 @@ pelo `atualizar-exportacao` produzem o mesmo conteúdo.
 - O comando externo só funciona com o navegador aberto, a extensão
   carregada e a permissão de páginas concedida — e mira na aba ativa/de
   chat, salvo `urlContains`/`tabId` explícitos.
+- O arquivo de exportação deriva do título do chat: títulos iguais colidem
+  no mesmo `chat_<nome>` (um sobrescreve o outro) e mudar o título muda o
+  arquivo. Use `nomeDoChat` explícito pra separar ou fixar o nome.
 
 ## Estrutura do projeto
 
