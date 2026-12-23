@@ -123,14 +123,14 @@ curl -X POST http://127.0.0.1:8765/enviar-no-chat \
 
 curl -X POST http://127.0.0.1:8765/enviar-no-chat -d 'texto puro também vai'
 
-# Atualizar o arquivo de exportação da conversa (cria na primeira vez,
-# sobrescreve o mesmo arquivo nas próximas). Sem corpo, exporta em
-# Markdown pra ~/conversa-exportada.md.
+# Atualizar o arquivo de exportação da conversa. O destino é sempre o
+# mesmo por chat: /home/<usuario>/chat_<nomeDoChat> (cria na primeira
+# vez, sobrescreve nas próximas — nada de arquivo novo a cada vez).
 curl -X POST http://127.0.0.1:8765/atualizar-exportacao
 
 curl -X POST http://127.0.0.1:8765/atualizar-exportacao \
      -H 'Content-Type: application/json' \
-     -d '{"formato": "md", "arquivo": "Desktop/conversa.md", "urlContains": "muse"}'
+     -d '{"formato": "md", "urlContains": "muse"}'
 
 # Saúde do host e comandos genéricos
 curl http://127.0.0.1:8765/health
@@ -159,10 +159,12 @@ de chat mais recente; pra mirar numa aba específica, mande
 No `atualizar-exportacao`, quem grava o arquivo é o host Dart (a extensão
 sozinha só conseguiria baixar um arquivo novo por vez): a extensão lê a
 conversa, devolve o conteúdo formatado (`md`, `json` ou `txt`) pro host, e
-ele sobrescreve o arquivo pedido de forma atômica. A resposta traz
-`arquivo`, `bytes` e `mensagens`. Campos aceitos: `formato`, `arquivo`
-(relativo à sua pasta de usuário ou absoluto dentro dela), `urlContains`,
-`tabId` e `rolar` (`false` pra não rolar a página antes de ler).
+ele sobrescreve de forma atômica sempre o mesmo arquivo por chat:
+`/home/<usuario>/chat_<nomeDoChat>`, onde `<nomeDoChat>` vem do título da
+página, sem acentos nem espaços (ex.: `chat_Minha_Conversa`). A resposta
+traz `arquivo`, `nomeDoChat`, `bytes` e `mensagens`. Campos aceitos:
+`formato`, `nomeDoChat` (pra forçar o nome), `urlContains`, `tabId` e
+`rolar` (`false` pra não rolar a página antes de ler).
 
 ### Segurança
 
@@ -171,9 +173,8 @@ ele — mas qualquer programa local alcança. Se quiser trancar, crie um
 arquivo `native-host/build/token.txt` com um segredo qualquer (o host lê
 esse arquivo ao lado do executável, já que quem lança ele é o Chrome, sem
 argumentos seus). Com token, toda chamada precisa do header `X-Token` com
-o mesmo segredo. Mesmo sem token, o `atualizar-exportacao` só grava dentro
-da sua pasta de usuário, fora de pastas ocultas, e só em arquivo
-`.md`/`.json`/`.txt`.
+o mesmo segredo. Mesmo sem token, o `atualizar-exportacao` só grava no
+arquivo fixo `/home/<usuario>/chat_<nomeDoChat>`.
 
 ### Se não conectar
 

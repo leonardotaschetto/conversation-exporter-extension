@@ -12,9 +12,8 @@
 ///        -H 'Content-Type: application/json' \
 ///        -d '{"texto": "olá, vim do Dart!"}'
 ///
-///   curl -X POST http://127.0.0.1:8765/atualizar-exportacao \
-///        -H 'Content-Type: application/json' \
-///        -d '{"formato": "md", "arquivo": "Desktop/conversa.md"}'
+///   # Atualiza /home/<usuario>/chat_<nomeDoChat>
+///   curl -X POST http://127.0.0.1:8765/atualizar-exportacao
 ///
 ///   curl http://127.0.0.1:8765/health
 ///   curl -X POST http://127.0.0.1:8765/comando \
@@ -185,20 +184,59 @@ String? _homeDir() =>
 String _normalizePath(String path) =>
     File(path).absolute.uri.normalizePath().toFilePath();
 
-/// Grava a conversa exportada no arquivo pedido, atualizando o mesmo
-/// arquivo a cada comando. Quem escreve é o host (processo nativo): a
-/// extensão, sozinha, só conseguiria baixar um arquivo novo por vez.
-///
-/// Por segurança, o arquivo precisa ficar dentro da pasta do usuário,
-/// fora de pastas ocultas, e ter extensão .md/.json/.txt coerente com o
-/// formato — o endpoint é local, mas qualquer programa da máquina pode
-/// chamá-lo (use o token se isso for uma preocupação).
+/// Transforma o nome do chat num pedaço seguro de nome de arquivo:
+/// sem acentos, sem espaços e sem caracteres de caminho.
+String _chatNameSlug(String raw) {
+  var value = raw.trim();
+  const accents = {
+    'á': 'a',
+    'à': 'a',
+    'â': 'a',
+    'ã': 'a',
+    'ä': 'a',
+    'é': 'e',
+    'è': 'e',
+    'ê': 'e',
+    'ë': 'e',
+    'í': 'i',
+    'ì': 'i',
+    'î': 'i',
+    'ï': 'i',
+    'ó': 'o',
+    'ò': 'o',
+    'ô': 'o',
+    'õ': 'o',
+    'ö': 'o',
+    'ú': 'u',
+    'ù': 'u',
+    'û': 'u',
+    'ü': 'u',
+    'ç': 'c',
+    'ñ': 'n',
+  };
+  accents.forEach((from, to) {
+    value = value
+        .replaceAll(from, to)
+        .replaceAll(from.toUpperCase(), to.toUpperCase());
+  });
+  value = value
+      .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')
+      .replaceAll(RegExp(r'^_+|_+$'), '');
+  if (value.length > 80) {
+    value = value.substring(0, 80).replaceAll(RegExp(r'_+$'), '');
+  }
+  return value.isEmpty ? 'conversa' : value;
+}
+
+/// Grava a conversa exportada sempre no mesmo arquivo:
+/// `/home/<usuario>/chat_<nomeDoChat>` (na pasta do usuário, sem
+/// extensão). Quem escreve é o host (processo nativo): a extensão,
+/// sozinha, só conseguiria baixar um arquivo novo por vez.
 Future<Map<String, dynamic>> _writeExportFile(
   Map<String, dynamic> command,
   Map<String, dynamic> result,
 ) async {
   final conteudo = result['conteudo']?.toString();
-  final formato = result['formato']?.toString() ?? 'md';
   if (conteudo == null) {
     return {
       ...result,
@@ -218,43 +256,17 @@ Future<Map<String, dynamic>> _writeExportFile(
   final homePath = _normalizePath(home);
   final sep = Platform.pathSeparator;
 
-  var raw = command['arquivo']?.toString().trim() ?? '';
-  if (raw.isEmpty) raw = 'conversa-exportada.$formato';
-  if (raw == '~') raw = homePath;
-  if (raw.startsWith('~/') || raw.startsWith('~\\')) {
-    raw = '$homePath$sep${raw.substring(2)}';
-  }
-  var path = File(raw).isAbsolute ? raw : '$homePath$sep$raw';
-
-  final basename = path.split(sep).last;
-  if (!basename.contains('.')) {
-    path = '$path.$formato';
-  } else if (!basename.toLowerCase().endsWith('.$formato')) {
-    return {
-      ...result,
-      'ok': false,
-      'reason':
-          'O arquivo precisa terminar em .$formato pra combinar com o formato pedido.',
-    };
-  }
-  path = _normalizePath(path);
-
-  if (!path.startsWith('$homePath$sep')) {
-    return {
-      ...result,
-      'ok': false,
-      'reason':
-          'Por segurança, o arquivo de exportação precisa ficar dentro da sua pasta de usuário ($homePath).',
-    };
-  }
-  final relative = path.substring(homePath.length + 1);
-  if (relative.split(sep).any((s) => s.length > 1 && s.startsWith('.'))) {
-    return {
-      ...result,
-      'ok': false,
-      'reason': 'Por segurança, o arquivo de exportação não pode ficar em pasta oculta.',
-    };
-  }
+  // O destino é fixo por chat: /home/<usuario>/chat_<nomeDoChat>.
+  // Nada de timestamp nem de caminho variável a cada exportação — o
+  // mesmo chat sempre atualiza o mesmo arquivo. O nome vem do título
+  // da página (ou de "nomeDoChat"/"nome" no comando, se mandarem).
+  final nomeDoChat = _chatNameSlug(
+    command['nomeDoChat']?.toString() ??
+        command['nome']?.toString() ??
+        result['titulo']?.toString() ??
+        'conversa',
+  );
+  final path = '$homePath${sep}chat_$nomeDoChat';
 
   try {
     final file = File(path);
@@ -280,7 +292,12 @@ Future<Map<String, dynamic>> _writeExportFile(
     ..remove('conteudo')
     ..remove('conteudoEmPartes')
     ..remove('partes');
-  return {...clean, 'arquivo': path, 'bytes': utf8.encode(conteudo).length};
+  return {
+    ...clean,
+    'arquivo': path,
+    'nomeDoChat': nomeDoChat,
+    'bytes': utf8.encode(conteudo).length,
+  };
 }
 
 Future<void> handleHttp(HttpRequest request) async {
@@ -349,9 +366,9 @@ Future<void> handleHttp(HttpRequest request) async {
     }
     command = {...extra, 'tipo': 'enviar-no-chat', 'texto': texto};
   } else if (path == '/atualizar-exportacao' || path == '/exportar-conversa') {
-    // Corpo opcional: {"formato": "md", "arquivo": "Desktop/conversa.md",
-    // "urlContains": "muse", "rolar": true}. Sem corpo, exporta em
-    // Markdown pra ~/conversa-exportada.md.
+    // Corpo opcional: {"formato": "md", "urlContains": "muse",
+    // "rolar": true}. O destino é sempre o mesmo arquivo por chat:
+    // /home/<usuario>/chat_<nomeDoChat>.
     Map<String, dynamic> decoded = {};
     if (bodyText.trim().isNotEmpty) {
       try {
@@ -363,7 +380,7 @@ Future<void> handleHttp(HttpRequest request) async {
       } catch (_) {
         await reply(HttpStatus.badRequest, {
           'ok': false,
-          'reason': 'Mande um JSON como {"formato": "md", "arquivo": "Desktop/conversa.md"} ou nenhum corpo.',
+          'reason': 'Mande um JSON como {"formato": "md"} ou nenhum corpo.',
         });
         return;
       }
