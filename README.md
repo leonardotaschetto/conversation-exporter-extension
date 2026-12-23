@@ -10,7 +10,8 @@ Três coisas:
    caixa do chat e clica no botão de enviar por você.
 3. **Receber comandos de código seu** (Dart, curl, o que for) por um
    endpoint HTTP local, via um host de Native Messaging escrito em Dart
-   que vem junto, na pasta `native-host/`. Ver
+   que vem junto, na pasta `native-host/`: mandar mensagem no chat e
+   atualizar o arquivo de exportação da conversa quando quiser. Ver
    [Comando externo via host Dart](#comando-externo-via-host-dart).
 
 Tudo roda localmente. O export e o envio pelo painel só agem na página
@@ -122,6 +123,15 @@ curl -X POST http://127.0.0.1:8765/enviar-no-chat \
 
 curl -X POST http://127.0.0.1:8765/enviar-no-chat -d 'texto puro também vai'
 
+# Atualizar o arquivo de exportação da conversa (cria na primeira vez,
+# sobrescreve o mesmo arquivo nas próximas). Sem corpo, exporta em
+# Markdown pra ~/conversa-exportada.md.
+curl -X POST http://127.0.0.1:8765/atualizar-exportacao
+
+curl -X POST http://127.0.0.1:8765/atualizar-exportacao \
+     -H 'Content-Type: application/json' \
+     -d '{"formato": "md", "arquivo": "Desktop/conversa.md", "urlContains": "muse"}'
+
 # Saúde do host e comandos genéricos
 curl http://127.0.0.1:8765/health
 curl -X POST http://127.0.0.1:8765/comando -d '{"tipo": "status"}'
@@ -139,11 +149,20 @@ final resp = await req.close();
 print(await utf8.decoder.bind(resp).join()); // {"ok":true,"via":"botão de enviar",...}
 ```
 
-A resposta HTTP só volta quando a extensão confirma (timeout de 20s), com
-`ok`, por onde enviou (`via`), e em qual aba. Por padrão a extensão escolhe
-a aba ativa / de chat mais recente; pra mirar numa aba específica, mande
+A resposta HTTP só volta quando a extensão confirma (timeout de 20s; 120s
+na exportação, que pode rolar a conversa inteira), com `ok`, por onde
+enviou (`via`), e em qual aba. Por padrão a extensão escolhe a aba ativa /
+de chat mais recente; pra mirar numa aba específica, mande
 `"urlContains": "muse"` ou `"tabId": 123` junto no JSON (o comando
 `status` lista as abas com seus ids).
+
+No `atualizar-exportacao`, quem grava o arquivo é o host Dart (a extensão
+sozinha só conseguiria baixar um arquivo novo por vez): a extensão lê a
+conversa, devolve o conteúdo formatado (`md`, `json` ou `txt`) pro host, e
+ele sobrescreve o arquivo pedido de forma atômica. A resposta traz
+`arquivo`, `bytes` e `mensagens`. Campos aceitos: `formato`, `arquivo`
+(relativo à sua pasta de usuário ou absoluto dentro dela), `urlContains`,
+`tabId` e `rolar` (`false` pra não rolar a página antes de ler).
 
 ### Segurança
 
@@ -152,7 +171,9 @@ ele — mas qualquer programa local alcança. Se quiser trancar, crie um
 arquivo `native-host/build/token.txt` com um segredo qualquer (o host lê
 esse arquivo ao lado do executável, já que quem lança ele é o Chrome, sem
 argumentos seus). Com token, toda chamada precisa do header `X-Token` com
-o mesmo segredo.
+o mesmo segredo. Mesmo sem token, o `atualizar-exportacao` só grava dentro
+da sua pasta de usuário, fora de pastas ocultas, e só em arquivo
+`.md`/`.json`/`.txt`.
 
 ### Se não conectar
 

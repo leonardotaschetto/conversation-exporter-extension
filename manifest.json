@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Conversation Exporter",
-  "version": "2.0.0",
-  "description": "Exporta a conversa da página atual pra um arquivo, envia mensagens no chat pelo painel e aceita comandos de um host local em Dart (Native Messaging).",
+  "version": "2.1.0",
+  "description": "Exporta a conversa da página atual pra um arquivo, envia mensagens no chat pelo painel e aceita comandos de um host local em Dart (Native Messaging), inclusive atualizar o arquivo de exportação.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuUPNLcrLhuwKJtpa0Agu64N/a/FP05T/6If2VTPj5f7c/iZDi7HCJ9FUPek7ykEKq9XaZ7fxvPly/gNegJA5787/ZI2lp24glrgKXH8JisyE9f+CcVVYVGno3DnBLc8vH48w3+w2FdjyWyG0PcWfpOmIOfxy96T1M3iTsQsyKu2aEUekG7svF2k2HGqcfdZSLwiJr+DiqSGWSpEIobzNCv3M7Ij0qCdRF8Y7qCF6hxiW+2pcRzQ4LFEHEYQDMdyl9TY3gw8Qn1MCtElrscbFW8E52rhlMWiWncwz41KtAW9mwr8DZpDQ+Ejk4SWVyAJ2zfemy/5Wh12YzcgcIuP3nQIDAQAB",
   "permissions": [
     "activeTab",

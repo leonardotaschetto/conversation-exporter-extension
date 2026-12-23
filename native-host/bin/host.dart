@@ -12,6 +12,10 @@
 ///        -H 'Content-Type: application/json' \
 ///        -d '{"texto": "olá, vim do Dart!"}'
 ///
+///   curl -X POST http://127.0.0.1:8765/atualizar-exportacao \
+///        -H 'Content-Type: application/json' \
+///        -d '{"formato": "md", "arquivo": "Desktop/conversa.md"}'
+///
 ///   curl http://127.0.0.1:8765/health
 ///   curl -X POST http://127.0.0.1:8765/comando \
 ///        -d '{"tipo": "status"}'
@@ -33,10 +37,18 @@ import 'dart:typed_data';
 const _defaultPort = 8765;
 const _commandTimeout = Duration(seconds: 20);
 
+/// Exportar pode rolar a conversa inteira, então ganha um prazo maior.
+const _exportTimeout = Duration(seconds: 120);
+
 late final String? _token;
 
 /// Comandos aguardando a resposta da extensão, por id.
 final _pending = <String, Completer<Map<String, dynamic>>>{};
+
+/// Partes de uma exportação longa (mensagens da extensão têm teto de
+/// 1 MB no Native Messaging), por id do comando e índice da parte.
+final _exportChunks = <String, Map<int, String>>{};
+
 var _nextId = 0;
 
 void log(String message) => stderr.writeln('[host-dart] $message');
@@ -84,17 +96,56 @@ void listenToExtension() {
 }
 
 void handleFromExtension(Map<String, dynamic> message) {
-  log('Da extensão: ${jsonEncode(message)}');
+  // Não loga o conteúdo inteiro: uma exportação pode ser enorme (e é a
+  // conversa do usuário, não precisa ir parar no stderr).
+  log(
+    'Da extensão: tipo=${message['tipo']} id=${message['id']} '
+    'ok=${message['ok']}',
+  );
   if (message['tipo'] == 'extensao-conectada') {
     // Confirma pra extensão que o host está vivo de verdade, pra ela
     // não mostrar "conectado" só porque o Chrome aceitou a chamada.
     sendToExtension({'tipo': 'host-pronto'});
     return;
   }
+
   final id = message['id']?.toString();
-  if (id != null && _pending.containsKey(id)) {
-    _pending.remove(id)!.complete(message);
+  if (id == null) return;
+
+  if (message['tipo'] == 'exportacao-parte') {
+    final indice = (message['indice'] as num?)?.toInt();
+    final conteudo = message['conteudo']?.toString();
+    if (indice != null && conteudo != null) {
+      (_exportChunks[id] ??= {})[indice] = conteudo;
+    }
+    return;
   }
+
+  if (!_pending.containsKey(id)) return;
+
+  // Exportação longa: remonta o conteúdo a partir das partes recebidas.
+  if (message['conteudoEmPartes'] == true) {
+    final partes = _exportChunks.remove(id) ?? {};
+    final total = (message['partes'] as num?)?.toInt() ?? partes.length;
+    final buffer = StringBuffer();
+    for (var i = 0; i < total; i++) {
+      final parte = partes[i];
+      if (parte == null) {
+        message = {
+          ...message,
+          'ok': false,
+          'reason': 'Exportação chegou incompleta (faltou a parte $i).',
+        };
+        break;
+      }
+      buffer.write(parte);
+    }
+    if (message['ok'] == true) {
+      message = {...message, 'conteudo': buffer.toString()};
+    }
+  }
+
+  _pending.remove(id)!.complete(message);
 }
 
 /// Manda um comando pra extensão e espera o resultado dela.
@@ -109,18 +160,127 @@ Future<Map<String, dynamic>> sendCommand(Map<String, dynamic> command) async {
   final completer = Completer<Map<String, dynamic>>();
   _pending[id] = completer;
   sendToExtension(command);
+  final isExport =
+      command['tipo'] == 'atualizar-exportacao' ||
+      command['tipo'] == 'exportar-conversa';
+  final timeout = isExport ? _exportTimeout : _commandTimeout;
   try {
-    return await completer.future.timeout(_commandTimeout);
+    return await completer.future.timeout(timeout);
   } on TimeoutException {
     _pending.remove(id);
+    _exportChunks.remove(id);
     return {
       'ok': false,
       'id': id,
       'reason':
-          'A extensão não respondeu em ${_commandTimeout.inSeconds}s. '
+          'A extensão não respondeu em ${timeout.inSeconds}s. '
           'Ela está instalada, recarregada e com a permissão de páginas?',
     };
   }
+}
+
+String? _homeDir() =>
+    Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+
+String _normalizePath(String path) =>
+    File(path).absolute.uri.normalizePath().toFilePath();
+
+/// Grava a conversa exportada no arquivo pedido, atualizando o mesmo
+/// arquivo a cada comando. Quem escreve é o host (processo nativo): a
+/// extensão, sozinha, só conseguiria baixar um arquivo novo por vez.
+///
+/// Por segurança, o arquivo precisa ficar dentro da pasta do usuário,
+/// fora de pastas ocultas, e ter extensão .md/.json/.txt coerente com o
+/// formato — o endpoint é local, mas qualquer programa da máquina pode
+/// chamá-lo (use o token se isso for uma preocupação).
+Future<Map<String, dynamic>> _writeExportFile(
+  Map<String, dynamic> command,
+  Map<String, dynamic> result,
+) async {
+  final conteudo = result['conteudo']?.toString();
+  final formato = result['formato']?.toString() ?? 'md';
+  if (conteudo == null) {
+    return {
+      ...result,
+      'ok': false,
+      'reason': 'A extensão não devolveu o conteúdo da conversa.',
+    };
+  }
+
+  final home = _homeDir();
+  if (home == null || home.isEmpty) {
+    return {
+      ...result,
+      'ok': false,
+      'reason': 'Não consegui descobrir a pasta do usuário (HOME).',
+    };
+  }
+  final homePath = _normalizePath(home);
+  final sep = Platform.pathSeparator;
+
+  var raw = command['arquivo']?.toString().trim() ?? '';
+  if (raw.isEmpty) raw = 'conversa-exportada.$formato';
+  if (raw == '~') raw = homePath;
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) {
+    raw = '$homePath$sep${raw.substring(2)}';
+  }
+  var path = File(raw).isAbsolute ? raw : '$homePath$sep$raw';
+
+  final basename = path.split(sep).last;
+  if (!basename.contains('.')) {
+    path = '$path.$formato';
+  } else if (!basename.toLowerCase().endsWith('.$formato')) {
+    return {
+      ...result,
+      'ok': false,
+      'reason':
+          'O arquivo precisa terminar em .$formato pra combinar com o formato pedido.',
+    };
+  }
+  path = _normalizePath(path);
+
+  if (!path.startsWith('$homePath$sep')) {
+    return {
+      ...result,
+      'ok': false,
+      'reason':
+          'Por segurança, o arquivo de exportação precisa ficar dentro da sua pasta de usuário ($homePath).',
+    };
+  }
+  final relative = path.substring(homePath.length + 1);
+  if (relative.split(sep).any((s) => s.length > 1 && s.startsWith('.'))) {
+    return {
+      ...result,
+      'ok': false,
+      'reason': 'Por segurança, o arquivo de exportação não pode ficar em pasta oculta.',
+    };
+  }
+
+  try {
+    final file = File(path);
+    await file.parent.create(recursive: true);
+    // Escreve num temporário ao lado e renomeia: quem estiver lendo o
+    // arquivo nunca vê uma versão pela metade.
+    final tmp = File(
+      '${file.parent.path}$sep.${file.uri.pathSegments.last}.tmp-$pid-${DateTime.now().microsecondsSinceEpoch}',
+    );
+    await tmp.writeAsString(conteudo, flush: true);
+    try {
+      await tmp.rename(path);
+    } on FileSystemException {
+      // Windows pode recusar renomear por cima de um arquivo existente.
+      if (await file.exists()) await file.delete();
+      await tmp.rename(path);
+    }
+  } on FileSystemException catch (e) {
+    return {...result, 'ok': false, 'reason': 'Não consegui gravar $path: $e'};
+  }
+
+  final clean = {...result}
+    ..remove('conteudo')
+    ..remove('conteudoEmPartes')
+    ..remove('partes');
+  return {...clean, 'arquivo': path, 'bytes': utf8.encode(conteudo).length};
 }
 
 Future<void> handleHttp(HttpRequest request) async {
@@ -154,7 +314,7 @@ Future<void> handleHttp(HttpRequest request) async {
   if (request.method != 'POST') {
     await reply(HttpStatus.methodNotAllowed, {
       'ok': false,
-      'reason': 'Use POST /enviar-no-chat ou POST /comando.',
+      'reason': 'Use POST /enviar-no-chat, POST /atualizar-exportacao ou POST /comando.',
     });
     return;
   }
@@ -188,6 +348,27 @@ Future<void> handleHttp(HttpRequest request) async {
       return;
     }
     command = {...extra, 'tipo': 'enviar-no-chat', 'texto': texto};
+  } else if (path == '/atualizar-exportacao' || path == '/exportar-conversa') {
+    // Corpo opcional: {"formato": "md", "arquivo": "Desktop/conversa.md",
+    // "urlContains": "muse", "rolar": true}. Sem corpo, exporta em
+    // Markdown pra ~/conversa-exportada.md.
+    Map<String, dynamic> decoded = {};
+    if (bodyText.trim().isNotEmpty) {
+      try {
+        final parsed = jsonDecode(bodyText);
+        if (parsed is! Map<String, dynamic>) {
+          throw const FormatException('não é objeto');
+        }
+        decoded = parsed;
+      } catch (_) {
+        await reply(HttpStatus.badRequest, {
+          'ok': false,
+          'reason': 'Mande um JSON como {"formato": "md", "arquivo": "Desktop/conversa.md"} ou nenhum corpo.',
+        });
+        return;
+      }
+    }
+    command = {...decoded, 'tipo': 'atualizar-exportacao'};
   } else if (path == '/comando') {
     try {
       final decoded = jsonDecode(bodyText);
@@ -205,12 +386,19 @@ Future<void> handleHttp(HttpRequest request) async {
   } else {
     await reply(HttpStatus.notFound, {
       'ok': false,
-      'reason': 'Rota desconhecida. Use /health, /enviar-no-chat ou /comando.',
+      'reason':
+          'Rota desconhecida. Use /health, /enviar-no-chat, '
+          '/atualizar-exportacao ou /comando.',
     });
     return;
   }
 
-  final result = await sendCommand(command);
+  var result = await sendCommand(command);
+  if (result['ok'] == true &&
+      (command['tipo'] == 'atualizar-exportacao' ||
+          command['tipo'] == 'exportar-conversa')) {
+    result = await _writeExportFile(command, result);
+  }
   await reply(
     result['ok'] == true ? HttpStatus.ok : HttpStatus.badGateway,
     result,
@@ -267,7 +455,8 @@ Future<void> main(List<String> args) async {
   }
   log(
     'Endpoint local ouvindo em http://127.0.0.1:$port '
-    '(POST /enviar-no-chat, POST /comando, GET /health)',
+    '(POST /enviar-no-chat, POST /atualizar-exportacao, '
+    'POST /comando, GET /health)',
   );
   if (_token != null) log('Token exigido via header X-Token.');
 

@@ -117,6 +117,13 @@ async function handleNativeCommand(message) {
       return;
     }
 
+    case "atualizar-exportacao":
+    case "exportar-conversa": {
+      const outcome = await exportFromChatTab(message);
+      sendExportResult(message.id ?? null, outcome);
+      return;
+    }
+
     default:
       replyToHost({
         tipo: "resultado", id: message.id ?? null, ok: false,
@@ -201,6 +208,123 @@ async function sendToChatTab(texto, message) {
     }
   }
   return { ok: false, reason: lastReason || "Não consegui enviar em nenhuma aba." };
+}
+
+/* ------------------------------------------------------------------ */
+/* Export command: scrape the chat tab and return the formatted       */
+/* conversation to the Dart host, which writes/updates the file.      */
+/* The extension itself cannot overwrite an arbitrary local file.     */
+/* ------------------------------------------------------------------ */
+
+function normalizeExportFormat(value) {
+  const format = String(value || "md").toLowerCase();
+  if (format === "md" || format === "markdown") return "md";
+  if (format === "json") return "json";
+  if (format === "txt" || format === "texto" || format === "text") return "txt";
+  return null;
+}
+
+async function exportFromChatTab(message) {
+  const formato = normalizeExportFormat(message.formato || message.format);
+  if (!formato) {
+    return {
+      ok: false,
+      reason: 'Formato inválido: use "md", "json" ou "txt".',
+    };
+  }
+
+  const candidates = await candidateTabs(message);
+  if (!candidates.length) {
+    return {
+      ok: false,
+      reason:
+        "Nenhuma aba de chat encontrada. Abra a página do chat, ou mande " +
+        "\"urlContains\" / \"tabId\" no comando pra mirar numa aba específica.",
+    };
+  }
+
+  const rolar = message.rolar !== false && message.autoScroll !== false;
+  let lastReason = null;
+
+  for (const tab of candidates) {
+    try {
+      const [result] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: scrapeConversation,
+        args: [rolar],
+      });
+      const data = result?.result;
+      if (!data?.messages?.length) {
+        lastReason = "Nenhuma mensagem encontrada nesta aba.";
+        continue;
+      }
+      return {
+        ok: true,
+        formato,
+        conteudo: formatConversation(data, formato),
+        mensagens: data.messages.length,
+        titulo: data.title,
+        url: data.url,
+        metodo: data.method,
+        exportadoEm: data.exportedAt,
+        tabId: tab.id,
+      };
+    } catch (err) {
+      lastReason = err.message || String(err);
+      if (/permission|Cannot access|host/i.test(lastReason) && !(await hasPagePermission())) {
+        return {
+          ok: false,
+          reason:
+            "Falta permissão pra extensão agir nas páginas sem você clicar nela. " +
+            "Abra o painel da extensão e clique em \"Permitir comando externo nas páginas\".",
+        };
+      }
+    }
+  }
+
+  return { ok: false, reason: lastReason || "Não consegui exportar nenhuma aba." };
+}
+
+/* Native Messaging messages from the extension are capped at 1 MB, so a
+   long conversation goes back to the host in parts; the host reassembles
+   it before writing the file. */
+function sendExportResult(id, outcome) {
+  const conteudo = outcome?.conteudo;
+  if (!outcome?.ok || typeof conteudo !== "string" || conteudo.length <= 700000) {
+    replyToHost({ tipo: "resultado", id, ...outcome });
+    return;
+  }
+
+  const chunkSize = 200000;
+  const chunks = [];
+  for (let start = 0; start < conteudo.length;) {
+    let end = Math.min(start + chunkSize, conteudo.length);
+    // Não corta um par surrogate (emoji etc.) no meio da fronteira.
+    if (end < conteudo.length) {
+      const code = conteudo.charCodeAt(end - 1);
+      if (code >= 0xd800 && code <= 0xdbff) end--;
+    }
+    chunks.push(conteudo.slice(start, end));
+    start = end;
+  }
+  const total = chunks.length;
+  chunks.forEach((parte, indice) => {
+    replyToHost({
+      tipo: "exportacao-parte",
+      id,
+      indice,
+      total,
+      conteudo: parte,
+    });
+  });
+  const { conteudo: _omitido, ...rest } = outcome;
+  replyToHost({
+    tipo: "resultado",
+    id,
+    ...rest,
+    conteudoEmPartes: true,
+    partes: total,
+  });
 }
 
 /* ------------------------------------------------------------------ */
