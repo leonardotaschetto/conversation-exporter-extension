@@ -159,6 +159,18 @@ o mesmo segredo.
 - Painel diz "Host Dart não conectado": confira se o script de instalação
   rodou sem erro, se a pasta `native-host/build/` continua onde estava
   (o registro aponta pra lá) e recarregue a extensão.
+- Erro `Specified native messaging host not found`: o navegador não achou o
+  manifesto do host na pasta de configuração dele. Rode o instalador de novo
+  **sem `sudo`**, como o mesmo usuário que abre o navegador. No Linux ele
+  registra no Chrome/Chromium e também em Brave, Edge, Vivaldi, Opera e
+  canais Beta/Dev quando as pastas deles existem, respeitando
+  `XDG_CONFIG_HOME`. Confira se o ID em `chrome://extensions` é
+  `nndpbiaghphiifikbankebnejmnkbkpe`. Se o navegador usa
+  `--user-data-dir` personalizado, o manifesto precisa ficar em
+  `NativeMessagingHosts/` dentro daquele diretório. Navegadores Flatpak ou
+  Snap podem bloquear a execução do host por causa do sandbox; nesses casos,
+  a instalação nativa do navegador (`.deb`/`.rpm`/pacote da distro) é o
+  caminho confiável.
 - `curl` não conecta na 8765: o host só roda enquanto a extensão está
   conectada nele — ou seja, com o Chrome aberto e a extensão carregada.
 - Comando volta com erro de permissão: abra o painel e clique em
