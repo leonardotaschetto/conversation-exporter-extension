@@ -1,144 +1,102 @@
-# Conversation Exporter (extensão do Chrome)
+# Conversation Exporter (Chrome extension)
 
-Versão atual: **2.1.0**. Três coisas:
+Current version: **2.1.0**
 
-1. **Exportar a conversa** da página atual pra um arquivo — Markdown, JSON
-   ou texto puro. Cada mensagem vai com quem falou (quando a página
-   identifica), horário (quando existe) e o texto.
-2. **Enviar uma mensagem no chat** da página atual: você digita na caixa de
-   texto do painel, clica em **Enviar no chat**, e a extensão digita na
-   caixa do chat e clica no botão de enviar por você.
-3. **Receber comandos de código seu** (Dart, curl, tmux, o que for) por um
-   endpoint HTTP local, via um host de Native Messaging escrito em Dart
-   que vem junto, na pasta `native-host/`: mandar mensagem no chat e
-   atualizar o arquivo de exportação da conversa quando quiser. Ver
-   [Comando externo via host Dart](#comando-externo-via-host-dart).
+Conversation Exporter provides three features:
 
-Tudo roda localmente. O export e o envio pelo painel só agem na página
-quando você clica na extensão. O comando externo precisa de uma permissão
-extra de páginas, que o painel pede uma vez, com um clique seu — sem ela,
-nenhum comando de fora consegue agir numa aba.
+1. **Export the current conversation** as Markdown, JSON, or plain text. Each message includes its text, the speaker when the page identifies them, and a timestamp when available.
+2. **Send a message from the extension popup.** Enter your message in the popup and select **Enviar no chat** (Send to chat). The extension inserts the text into the page's chat input and clicks the send button.
+3. **Send commands from your own code.** Use the local HTTP endpoint to send chat messages or update a conversation export on demand from Dart, curl, tmux, or another client. The extension includes a Dart Native Messaging host in `native-host/`. See [External commands through the Dart host](#external-commands-through-the-dart-host).
 
-## Caminho feliz (instalação completa)
+Everything runs locally. Exporting or sending a message from the popup requires a user action. External commands require an additional permission to access pages. The popup prompts you to grant this permission once. Until you grant it, external commands cannot act on browser tabs.
 
-Pré-requisitos: um navegador Chromium (Chrome, Chromium, Brave, Edge…),
-[Git](https://git-scm.com/), Python 3 (só pra gerar os ícones) e o
-[Dart SDK](https://dart.dev/get-dart) no PATH (só pro host de comando
-externo; exportar e enviar pelo painel não precisam dele).
+## Quick start
 
-1. **Clone o repositório** num lugar permanente — o navegador carrega a
-   extensão dessa pasta, então não apague depois:
+You need a Chromium-based browser such as Chrome, Chromium, Brave, or Edge, as well as Git and Python 3. Python is used only to generate the icons. Install the Dart SDK and add it to your PATH if you plan to use external commands. The popup features do not require Dart. See [Git](https://git-scm.com/) and the [Dart SDK](https://dart.dev/get-dart).
+
+1. **Clone the repository** to a permanent location. The browser loads the extension directly from this directory.
 
    ```bash
    git clone https://github.com/leonardotaschetto/conversation-exporter-extension.git
    cd conversation-exporter-extension
    ```
 
-2. **Gere os ícones** (os PNGs não ficam versionados):
+2. **Generate the icons.** The repository does not track the PNG files.
 
    ```bash
    python3 tools/generate_icons.py
    ```
 
-   No Windows, use `py tools\generate_icons.py`.
+   On Windows, use `py tools\generate_icons.py`.
 
-3. **Carregue a extensão**: abra `chrome://extensions`, ative o **Modo do
-   desenvolvedor**, clique em **Carregar sem compactação** e selecione a
-   pasta clonada. Opcional: fixe o **Conversation Exporter** na barra de
-   ferramentas.
+3. **Load the extension.** Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the cloned directory. You can pin **Conversation Exporter** to the toolbar.
 
-4. **Instale o host Dart** (compila e registra o Native Messaging):
+4. **Install the Dart host.** The installer compiles the host and registers it for Native Messaging.
 
    ```bash
-   bash native-host/install/install-linux.sh    # Linux, sem sudo
+   bash native-host/install/install-linux.sh    # Linux, run without sudo
    bash native-host/install/install-macos.sh    # macOS
    ```
 
-   No Windows:
-   `powershell -ExecutionPolicy Bypass -File native-host\install\install-windows.ps1`
+   On Windows, run:
 
-5. **Conceda a permissão de páginas**: abra a página do chat, clique no
-   botão da extensão e confira **"Host Dart conectado"** no painel. Clique
-   em **Permitir comando externo nas páginas** — é essa permissão única que
-   deixa o comando externo agir na aba sem você clicar na extensão antes.
-   Pra uso contínuo, configure também o token (ver
-   [Segurança](#segurança)) — sem ele, qualquer processo local pode falar
-   como você no chat.
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File native-host\install\install-windows.ps1
+   ```
 
-6. **Teste a ponte**:
+5. **Grant page access.** Open the chat page and click the extension icon. Confirm that the popup displays **Host Dart conectado** (Dart host connected), then click **Permitir comando externo nas páginas** (Allow external commands on pages). This one-time permission allows external commands to act on tabs without first opening the popup. For regular use, configure an authentication token. Without one, any local process can send messages from your chat account. See [Security](#security).
+
+6. **Check that the host is running.**
 
    ```bash
    curl http://127.0.0.1:8765/health
    # {"ok":true,"host":"dart","pendentes":0}
    ```
 
-7. **Envie a primeira mensagem** (com a aba do chat aberta):
+7. **Send a test message** with the chat tab open.
 
    ```bash
    curl -X POST http://127.0.0.1:8765/enviar-no-chat \
         -H 'Content-Type: application/json' \
-        -d '{"texto": "olá, vim do terminal!"}'
+        -d '{"texto": "Hello from the terminal!"}'
    # {"tipo":"resultado","id":"...","ok":true,"via":"botão de enviar",
    #  "tabId":123,"titulo":"Muse","url":"https://..."}
    ```
 
-Se os passos 6 e 7 responderam assim, está tudo de pé: painel, host,
-permissão e aba. Daí é só usar — os detalhes de cada parte estão nas
-seções abaixo.
+If both requests succeed, the host is running and the extension can send messages to the chat. If you have already configured a token, include the `X-Token` header in both requests as shown in [Security](#security).
 
-## Instalar a extensão (sem compactar)
+## Install the unpacked extension
 
-O canal principal é o clone do repositório, como no caminho feliz acima.
-Se você recebeu um zip da extensão, descompacte num lugar permanente e
-carregue aquela pasta do mesmo jeito; o zip já vem com os ícones.
+The recommended installation method is to clone the repository as described above. If you received a ZIP archive instead, extract it to a permanent location and load the extracted directory. The ZIP archive already contains the icons.
 
-Num clone, gere os ícones antes de carregar a extensão — os PNGs não ficam
-versionados:
+In a cloned repository, generate the icons before loading the extension:
 
 ```bash
 python3 tools/generate_icons.py
 ```
 
-No Windows, use `py tools\generate_icons.py`. O script usa só a biblioteca
-padrão do Python e cria `icon16.png`, `icon48.png` e `icon128.png` na raiz
-do projeto.
+On Windows, use `py tools\generate_icons.py`. The script uses only the Python standard library and creates `icon16.png`, `icon48.png`, and `icon128.png` in the project root.
 
-Depois:
+1. Open `chrome://extensions`.
+2. Enable **Developer mode** in the upper-right corner.
+3. Click **Load unpacked** and select the extension directory.
+4. To pin **Conversation Exporter**, open the Extensions menu using the puzzle piece icon in the toolbar.
 
-1. Abra `chrome://extensions` no navegador.
-2. Ative o **Modo do desenvolvedor** (canto superior direito).
-3. Clique em **Carregar sem compactação** e selecione a pasta da extensão.
-4. Opcional: clique no ícone de quebra-cabeça na barra de ferramentas e
-   fixe o **Conversation Exporter**.
+The `key` field in `manifest.json` fixes the extension ID at `nndpbiaghphiifikbankebnejmnkbkpe`. The Dart host is configured for this ID regardless of where you load the extension from.
 
-O ID da extensão é fixo — `nndpbiaghphiifikbankebnejmnkbkpe`, graças ao
-campo `key` do `manifest.json` — então o host Dart já vem configurado pra
-ele, carregue a extensão de onde carregar.
+To update an existing installation, run `git pull` in the cloned repository, regenerate the icons if needed, and click the extension's reload icon at `chrome://extensions`. If the Dart host has changed, rerun its installer to compile and register the updated executable.
 
-Pra atualizar uma versão já instalada: atualize o clone (`git pull`),
-gere os ícones de novo se precisar, e clique no ícone de recarregar da
-extensão em `chrome://extensions`. Se o host Dart mudou na atualização,
-rode o
-instalador dele de novo também (ver abaixo) — é ele que compila e registra
-o executável novo.
+## Export a conversation from the popup
 
-## Exportar pelo painel
+1. Open the conversation page, for example a Muse chat.
+2. Click the extension icon in the toolbar.
+3. Choose Markdown, JSON, or plain text.
+4. For long conversations, leave **Rolar a página antes** (Scroll the page first) selected. The extension scrolls to capture messages that load only when they come into view, then restores your original position.
+5. Click **Exportar esta página** (Export this page). The browser saves the file to your Downloads folder. The filename includes the page title and timestamp, for example `muse-2026-12-23-03-45-00.md`.
 
-1. Abra a página da conversa (por exemplo, um chat do Muse).
-2. Clique no botão da extensão na barra de ferramentas.
-3. Escolha o formato — Markdown, JSON ou texto puro.
-4. Deixe **Rolar a página antes** marcado em conversas longas: a extensão
-   rola a página pra mensagens que só aparecem quando visíveis também serem
-   capturadas, e depois volta pra posição onde você estava.
-5. Clique em **Exportar esta página**. O arquivo baixa pra sua pasta de
-   Downloads, com nome baseado no título da página e no horário, ex.:
-   `muse-2026-12-23-03-45-00.md`.
+Use `atualizar-exportacao` to update the same file on subsequent exports. See [Update the export file](#update-the-export-file).
 
-Pra um arquivo que se atualiza no lugar, sem gerar um download novo a cada
-vez, use o comando externo `atualizar-exportacao` (abaixo).
-
-Um export em Markdown tem esta cara — é um bom teste de instalação:
-exporte uma conversa curta e confira se o arquivo segue este formato.
+To check your installation, export a short conversation as Markdown. The output should follow this format. This example retains the Portuguese labels emitted by the extension.
 
 ```markdown
 # Minha Conversa Ágil
@@ -156,205 +114,142 @@ Olá, vim do terminal!
 Olá! Como posso ajudar?
 ```
 
-Em JSON, o arquivo traz os mesmos dados estruturados (`title`, `url`,
-`exportedAt`, `method` e a lista `messages` com `index`, `speaker`,
-`timestamp` e `text`); em texto puro, o mesmo conteúdo sem a marcação
-Markdown.
+In JSON, the export contains `title`, `url`, `exportedAt`, `method`, and a `messages` array. Each message has `index`, `speaker`, `timestamp`, and `text` fields. Plain text contains the same content without Markdown formatting.
 
-## Enviar mensagem pelo painel
+## Send a message from the popup
 
-1. Abra a página do chat.
-2. Clique no botão da extensão.
-3. Digite a mensagem na caixa **Enviar mensagem no chat**.
-4. Clique em **Enviar no chat** (ou aperte Ctrl+Enter / Cmd+Enter).
+1. Open the chat page.
+2. Click the extension icon.
+3. Enter your message in the **Enviar mensagem no chat** (Send a chat message) field.
+4. Click **Enviar no chat** (Send to chat) or press Ctrl+Enter (Cmd+Enter on macOS).
 
-A extensão procura a caixa de mensagem do chat (textarea, input ou editor
-contenteditable), digita o texto nela disparando os eventos que páginas
-React/Vue esperam, espera o botão de enviar habilitar e clica nele. Se não
-achar o botão, tenta o submit do formulário e depois a tecla Enter. Se
-mesmo assim não conseguir enviar, ela avisa no painel e deixa o texto
-digitado na caixa do chat — aí é só você apertar Enter.
+The extension locates the chat input, which may be a `textarea`, an `input`, or a `contenteditable` editor. It inserts the text and triggers the events that React and Vue pages expect. It then waits for the send button to become available and clicks it. If it cannot find the button, it tries submitting the form and then pressing Enter. If none of these methods succeeds, the popup reports the failure and leaves the text in the chat input so you can press Enter yourself.
 
-Se a caixa do chat já tiver um rascunho, a sua mensagem é acrescentada
-depois dele, sem apagar nada.
+If the chat input already contains a draft, the extension appends your message to it.
 
-O painel também mostra o estado do host Dart (**"Host Dart conectado"** ou
-o erro de conexão) e, quando falta, o botão **Permitir comando externo nas
-páginas**.
+The popup displays the Dart host's connection status or the connection error. If you have not granted page access, it also shows **Permitir comando externo nas páginas**.
 
-## Comando externo via host Dart
+## External commands through the Dart host
 
-Extensão não abre porta nem escuta HTTP. Quem faz isso é o host Dart em
-`native-host/bin/host.dart`: o navegador lança esse programa quando a
-extensão conecta via Native Messaging, o host abre um endpoint em
-`http://127.0.0.1:8765`, e cada chamada nesse endpoint vira um comando pra
-extensão — que executa na aba do chat e devolve o resultado, que o host
-entrega como resposta HTTP. Ou seja, do seu código Dart/Flutter (ou de
-qualquer linguagem, ou do terminal) você manda mensagem no chat e atualiza
-a exportação quando quiser, com um POST local.
+The Dart host at `native-host/bin/host.dart` handles HTTP requests. The browser starts the host when the extension connects through Native Messaging. The host listens at `http://127.0.0.1:8765` and forwards requests to the extension. The extension runs the command in the chat tab and sends the result back to the host, which returns it as the HTTP response. Any HTTP client can send a local POST request to submit a chat message or refresh an export.
 
-```
-seu código ──POST 127.0.0.1:8765──▶ host Dart ──stdin/stdout──▶ extensão ──▶ aba do chat
+```text
+Your code ──POST 127.0.0.1:8765──▶ Dart host ──stdin/stdout──▶ extension ──▶ chat tab
 ```
 
-A extensão mantém a conexão com o host viva (reconecta sozinha se o
-service worker dormir ou o host cair) e só considera o host "conectado"
-quando ele confirma com um `host-pronto` — abrir o painel e ver
-**"Host Dart conectado. Endpoint local: http://127.0.0.1:8765"** é a
-confirmação de que a ponte inteira está de pé.
+The extension reconnects automatically if the service worker goes idle or the host stops. It marks the host as connected after receiving the `host-pronto` confirmation. The message **Host Dart conectado. Endpoint local: http://127.0.0.1:8765** in the popup confirms that the connection is ready.
 
-### Instalar o host
+### Install the host
 
-Pré-requisito: [Dart SDK](https://dart.dev/get-dart) no PATH.
+Add the Dart SDK to your PATH before running the installer. See the [Dart SDK installation instructions](https://dart.dev/get-dart).
 
-- **Linux:** `bash native-host/install/install-linux.sh`
-- **macOS:** `bash native-host/install/install-macos.sh`
-- **Windows:** `powershell -ExecutionPolicy Bypass -File native-host\install\install-windows.ps1`
+- **Linux** — `bash native-host/install/install-linux.sh`
+- **macOS** — `bash native-host/install/install-macos.sh`
+- **Windows** — `powershell -ExecutionPolicy Bypass -File native-host\install\install-windows.ps1`
 
-Cada script compila o host (`dart compile exe`) pra `native-host/build/` e
-registra o manifesto do host onde o navegador procura (pasta
-`NativeMessagingHosts` no Linux/macOS, Registry no Windows). Depois,
-recarregue a extensão, abra o painel, confira **"Host Dart conectado"** e
-clique em **Permitir comando externo nas páginas** (permissão única,
-necessária pro comando agir na aba sem você clicar na extensão antes).
+Each script compiles the host with `dart compile exe` into `native-host/build/` and registers the host manifest. On Linux and macOS, the browser looks for the manifest in `NativeMessagingHosts`. On Windows, the installer registers it in the Registry. Reload the extension, open the popup, confirm that **Host Dart conectado** appears, and click **Permitir comando externo nas páginas** to grant page access.
 
-Detalhes do instalador do Linux:
+#### Linux installer
 
-- Rode **sem `sudo`**, como o mesmo usuário que abre o navegador — ele se
-  recusa a rodar como root, porque registraria o host na conta errada.
-- Registra sempre no Chrome e no Chromium, e também em Brave, Edge,
-  Vivaldi, Opera, Thorium, Yandex e canais Beta/Dev/Testing/Nightly quando
-  as pastas de configuração deles já existem, respeitando
-  `XDG_CONFIG_HOME`. Ele imprime usuário, `HOME`, ID permitido, caminho do
-  executável e cada registro feito, e valida os manifestos gerados.
-- **Flatpak/Snap:** o sandbox não enxerga o executável na pasta do projeto,
-  então o instalador copia o host compilado pra dentro da área do próprio
-  navegador (`~/.var/app/<id-do-navegador>/config/.../NativeMessagingHosts/`
-  no Flatpak, `~/snap/...` no Snap) e aponta o manifesto pra essa cópia. Se
-  existir `native-host/build/token.txt`, ele é copiado junto, com permissão
-  `600`. Ao atualizar o host, rode o instalador de novo pra renovar a cópia.
-- Se o navegador usa `--user-data-dir` personalizado, o manifesto precisa
-  ficar em `NativeMessagingHosts/` dentro daquele diretório.
+- Run the installer without `sudo`, using the same account that runs the browser. The installer refuses to run as root because it would register the host under the wrong account.
+- The installer always registers the host for Chrome and Chromium. It also registers it for Brave, Edge, Vivaldi, Opera, Thorium, Yandex, and the Beta, Dev, Testing, and Nightly channels when their configuration directories exist. It respects `XDG_CONFIG_HOME`, reports the user, `HOME`, allowed extension ID, executable path, and each registration, and validates the generated manifests.
+- For Flatpak and Snap, the browser sandbox cannot access the executable in the project directory. The installer copies the compiled host into the browser's own directory and points the manifest to that copy. The locations are `~/.var/app/<browser-id>/config/.../NativeMessagingHosts/` for Flatpak and `~/snap/...` for Snap. If `native-host/build/token.txt` exists, the installer copies it with mode `600`. Rerun the installer after a host update to replace the copy.
+- If the browser uses a custom `--user-data-dir`, place the manifest in `NativeMessagingHosts/` within that directory.
 
 ### Endpoints
 
-| Método e rota | O que faz |
+| Method and route | Description |
 | --- | --- |
-| `GET /health` | Saúde do host: `{"ok":true,"host":"dart","pendentes":N}` |
-| `POST /enviar-no-chat` | Envia uma mensagem no chat |
-| `POST /atualizar-exportacao` | Atualiza o arquivo de exportação da conversa |
-| `POST /exportar-conversa` | Apelido de `/atualizar-exportacao` |
-| `POST /comando` | Comando genérico com campo `tipo` (ver abaixo) |
+| `GET /health` | Reports the host status as `{"ok":true,"host":"dart","pendentes":N}`, where `N` is the number of pending commands. |
+| `POST /enviar-no-chat` | Sends a chat message. |
+| `POST /atualizar-exportacao` | Updates the conversation export file. |
+| `POST /exportar-conversa` | Alias for `/atualizar-exportacao`. |
+| `POST /comando` | Runs the command specified in the `tipo` field. |
 
-A resposta HTTP só volta quando a extensão confirma o resultado — timeout
-de 20s nos comandos comuns e de 120s na exportação, que pode rolar a
-conversa inteira. Erro volta com `ok:false` e o motivo em `reason`.
+The host waits for the extension to confirm the result before returning the HTTP response. The timeout is 20 seconds for standard commands and 120 seconds for exports, which may involve scrolling through the entire conversation. Errors return `ok: false` and a description in `reason`.
 
-#### Enviar mensagem no chat
+#### Send a chat message
 
-Aceita JSON ou texto puro no corpo:
+The endpoint accepts a JSON object or a plain text body.
 
 ```bash
 curl -X POST http://127.0.0.1:8765/enviar-no-chat \
      -H 'Content-Type: application/json' \
-     -d '{"texto": "olá, vim do Dart!"}'
+     -d '{"texto": "Hello from Dart!"}'
 
-curl -X POST http://127.0.0.1:8765/enviar-no-chat -d 'texto puro também vai'
+curl -X POST http://127.0.0.1:8765/enviar-no-chat -d 'This is a plain text message.'
 ```
 
-Saída esperada quando dá certo:
+A successful response looks like this:
 
 ```json
 {"tipo":"resultado","id":"...","ok":true,"via":"botão de enviar","tabId":123,"titulo":"Muse","url":"https://..."}
 ```
 
-`via` diz por onde enviou (botão de enviar, submit do formulário ou Enter)
-e `tabId`/`titulo`/`url` identificam a aba onde a mensagem caiu. Se algo
-falhar, volta `ok:false` com o motivo em `reason` — por exemplo, nenhuma
-aba de chat encontrada ou permissão de páginas faltando.
+The `via` field indicates how the extension sent the message, such as by clicking the send button, submitting the form, or pressing Enter. The `tabId`, `titulo`, and `url` fields identify the tab. If the extension cannot find a chat tab or lacks page access, for example, it returns `ok: false` and explains the failure in `reason`.
 
-#### Atualizar o arquivo de exportação
+#### Update the export file
 
-O destino é **sempre o mesmo arquivo por chat**:
+Each chat exports to a fixed file in the user's home directory. On Linux, the path takes this form:
 
-```
-/home/<usuario>/chat_<nomeDoChat>
+```text
+/home/<user>/chat_<chatName>
 ```
 
-Cria na primeira vez, sobrescreve nas próximas — nada de arquivo novo,
-timestamp ou pasta variável a cada exportação. `<nomeDoChat>` vem do título
-da página, sem acentos nem espaços (ex.: um chat "Minha Conversa Ágil"
-exporta sempre pra `~/chat_Minha_Conversa_Agil`), e o arquivo não tem
-extensão no nome, qualquer que seja o formato do conteúdo. Quem grava é o
-host Dart (a extensão sozinha só conseguiria baixar um arquivo novo por
-vez): a extensão lê a conversa, devolve o conteúdo formatado pro host — em
-partes, quando a conversa é longa demais pra uma mensagem só de Native
-Messaging — e o host sobrescreve o arquivo de forma atômica (temporário ao
-lado + rename), então quem estiver lendo nunca vê uma versão pela metade.
+The first export creates the file, and each subsequent export overwrites it. The filename has no timestamp or file extension, regardless of the export format. By default, the host derives the name from the page title, strips accents, and replaces spaces with underscores. A chat titled “Minha Conversa Ágil” therefore exports to `~/chat_Minha_Conversa_Agil`.
+
+The extension reads the conversation and sends the formatted content to the Dart host. It splits large exports into chunks if they exceed the size limit for a single Native Messaging message. The host writes a temporary file alongside the destination and renames it into place so readers always see a complete file.
 
 ```bash
-# Sem corpo: Markdown, nome do chat vindo do título da página
+# No request body. Use Markdown and derive the chat name from the page title.
 curl -X POST http://127.0.0.1:8765/atualizar-exportacao
 
-# Com opções
+# Specify options.
 curl -X POST http://127.0.0.1:8765/atualizar-exportacao \
      -H 'Content-Type: application/json' \
      -d '{"formato": "md", "urlContains": "muse"}'
 ```
 
-Campos aceitos (todos opcionais):
+All request fields are optional.
 
-- `formato`: `md`/`markdown`, `json` ou `txt`/`texto`/`text`. Padrão: `md`.
-- `nomeDoChat` (ou `nome`): força o nome usado no arquivo, em vez do
-  título da página. Passa pela mesma limpeza de acentos/espaços.
-- `urlContains` / `tabId`: miram numa aba específica (ver "Escolher a aba").
-- `rolar`: `false` pra não rolar a página antes de ler. `autoScroll` é
-  aceito como apelido. Padrão: rola.
+| Field | Description |
+| --- | --- |
+| `formato` | Export format. Accepts `md` or `markdown`, `json`, and `txt`, `texto`, or `text`. Defaults to `md`. |
+| `nomeDoChat` or `nome` | Overrides the chat name derived from the page title. The same filename rules apply. |
+| `urlContains` or `tabId` | Selects a specific tab. See [Run a generic command or select a tab](#run-a-generic-command-or-select-a-tab). |
+| `rolar` or `autoScroll` | Set to `false` to read the page without scrolling. Scrolling is enabled by default. |
 
-Saída esperada quando dá certo:
+A successful response looks like this:
 
 ```json
 {"tipo":"resultado","id":"...","ok":true,"formato":"md","mensagens":42,"titulo":"Minha Conversa Ágil","url":"https://...","metodo":"message-elements","exportadoEm":"2026-12-23T08:00:00.000Z","tabId":123,"arquivo":"/home/voce/chat_Minha_Conversa_Agil","nomeDoChat":"Minha_Conversa_Agil","bytes":12345}
 ```
 
-`arquivo` é o caminho exato gravado; `metodo` diz como as mensagens foram
-encontradas. O conteúdo da conversa em si não volta na resposta HTTP — ele
-vai só pro arquivo.
+The `arquivo` field gives the exact path written, and `metodo` identifies the method used to find messages. The HTTP response contains metadata only. The conversation itself goes into the export file.
 
-> **Atenção à colisão de nomes:** como o arquivo deriva do título, dois
-> chats com o mesmo título (depois da limpeza de acentos/espaços) gravam
-> no **mesmo** `chat_<nome>` e um sobrescreve o outro. E se o título do
-> chat mudar, o próximo export vai pra um arquivo novo, com o nome novo —
-> o antigo fica onde estava. Pra separar chats homônimos ou fixar o nome,
-> mande `nomeDoChat` explícito no comando.
+> **Filename collisions.** When two chat titles produce the same filename, their exports overwrite the same file. If a chat title changes, the next export uses a new filename and the previous file remains in place. Specify `nomeDoChat` to give different chats distinct filenames or keep a filename stable when its title changes.
 
-#### Comando genérico e escolher a aba
+#### Run a generic command or select a tab
 
-`POST /comando` aceita os mesmos comandos pelo campo `tipo`, mais dois de
-diagnóstico:
+`POST /comando` accepts the same commands through the `tipo` field, along with the `ping` and `status` diagnostic commands.
 
 ```bash
 curl http://127.0.0.1:8765/health
 curl -X POST http://127.0.0.1:8765/comando -d '{"tipo": "ping"}'
 curl -X POST http://127.0.0.1:8765/comando -d '{"tipo": "status"}'
 curl -X POST http://127.0.0.1:8765/comando \
-     -d '{"tipo": "enviar-no-chat", "texto": "olá!"}'
+     -d '{"tipo": "enviar-no-chat", "texto": "Hello!"}'
 curl -X POST http://127.0.0.1:8765/comando \
      -d '{"tipo": "atualizar-exportacao", "formato": "json"}'
 ```
 
-O `status` devolve `permissaoPaginas` (se a permissão de páginas foi
-concedida) e `abas`: as abas HTTP/HTTPS abertas, com `tabId`, `titulo`,
-`url` e qual está `ativa`.
+The `status` response includes `permissaoPaginas`, which indicates whether page access was granted, and `abas`, which lists the open HTTP and HTTPS tabs. Each tab has `tabId`, `titulo`, `url`, and an `ativa` flag indicating whether it is active.
 
-Por padrão, enviar/exportar agem na aba ativa ou na aba que parece ser de
-chat mais recente — nunca numa aba qualquer. Pra mirar numa aba específica,
-mande `"urlContains": "muse"` (trecho da URL) ou `"tabId": 123` junto no
-JSON, em qualquer um dos comandos.
+By default, send and export commands target the active tab or the most recent tab that appears to contain a chat. To target a specific tab, include `"urlContains": "muse"` to match part of its URL, or specify its ID with `"tabId": 123`. You can include either field in the JSON body of a command.
 
-#### Do seu código Dart
+#### Call the host from Dart
 
-É um POST comum:
+Use a standard HTTP POST request.
 
 ```dart
 import 'dart:convert';
@@ -385,89 +280,57 @@ Future<void> atualizarExportacao() async {
 }
 ```
 
-### Segurança
+### Security
 
-O endpoint escuta só em `127.0.0.1`, então nada fora da sua máquina alcança
-ele — mas qualquer programa local alcança. E o comando mais sensível não é
-ler a exportação: é o `/enviar-no-chat`. **Sem token, qualquer processo
-local pode falar como você no chat**, mandando mensagens na sua conta sem
-você ver. Por isso, pra uso contínuo, o token é a recomendação padrão —
-não um recurso avançado opcional. Sem token só faz sentido pra teste
-rápido, numa máquina em que você confia em tudo que roda.
+The endpoint listens only on `127.0.0.1`. Any process on the same machine can reach it. **Without a token, any local process can use `/enviar-no-chat` to send messages from your chat account without your knowledge.** Configure a token for regular use. Run without a token only for a brief test on a machine where you trust the software running on it.
 
-Pra trancar: crie um arquivo `native-host/build/token.txt` com um segredo
-qualquer (gere um com `openssl rand -hex 24`, por exemplo), rode o
-instalador de novo e recarregue a extensão. O host lê esse arquivo ao lado
-do executável, já que quem lança ele é o navegador, sem argumentos seus;
-no Flatpak/Snap o instalador copia o token junto da cópia do host, com
-permissão `600`. A partir daí, toda chamada precisa do header `X-Token`
-com o mesmo segredo:
+Create `native-host/build/token.txt` containing a secret. You can generate one with `openssl rand -hex 24`. Rerun the host installer and reload the extension. Because the browser launches the host, the host reads the token from the file beside its executable. For Flatpak and Snap, the installer copies the token alongside the executable with mode `600`. Once the token is configured, every request must include it in the `X-Token` header.
 
 ```bash
 curl http://127.0.0.1:8765/health -H "X-Token: $SEU_TOKEN"
 curl -X POST http://127.0.0.1:8765/enviar-no-chat \
      -H "X-Token: $SEU_TOKEN" \
      -H 'Content-Type: application/json' \
-     -d '{"texto": "olá, com token!"}'
+     -d '{"texto": "Hello, this request includes a token."}'
 ```
 
-Chamada sem token ou com token errado volta `401` com
-`{"ok":false,"reason":"Token ausente ou inválido (header X-Token)."}`.
-Guarde o segredo fora do repositório (o `.gitignore` já exclui
-`token.txt`). O host também aceita `--token` e a variável `HOST_TOKEN`
-quando lançado manualmente, e `--port`/`PORT` pra trocar a porta (padrão
-8765).
+Requests with a missing or invalid token return HTTP `401` with the following response:
 
-Mesmo sem token, o `atualizar-exportacao` só grava no arquivo fixo
-`/home/<usuario>/chat_<nomeDoChat>` — o comando não escolhe caminho. E os
-logs do host (stderr) registram só tipo/id/ok dos comandos, nunca o
-conteúdo da conversa.
+```json
+{"ok":false,"reason":"Token ausente ou inválido (header X-Token)."}
+```
 
-### Se não conectar
+Keep the secret out of version control. The repository's `.gitignore` already excludes `token.txt`. If you launch the host manually, you can also set the token using `--token` or `HOST_TOKEN` and change the port using `--port` or `PORT`. The default port is `8765`.
 
-- Painel diz "Host Dart não conectado": confira se o script de instalação
-  rodou sem erro, se a pasta `native-host/build/` continua onde estava
-  (o registro aponta pra lá) e recarregue a extensão.
-- Erro `Specified native messaging host not found`: o navegador não achou o
-  manifesto do host na pasta de configuração dele. Rode o instalador de novo
-  **sem `sudo`**, como o mesmo usuário que abre o navegador, e confira se o
-  ID em `chrome://extensions` é `nndpbiaghphiifikbankebnejmnkbkpe`. Se o
-  navegador é Flatpak/Snap, confira se o instalador registrou na área dele
-  (`~/.var/app/...` ou `~/snap/...`) — é lá que o sandbox procura. Se usa
-  `--user-data-dir` personalizado, o manifesto precisa ficar em
-  `NativeMessagingHosts/` dentro daquele diretório.
-- `curl` não conecta na 8765: o host só roda enquanto a extensão está
-  conectada nele — ou seja, com o navegador aberto e a extensão carregada.
-  Confira com `curl http://127.0.0.1:8765/health`.
-- Comando volta com erro de permissão: abra o painel e clique em
-  **Permitir comando externo nas páginas**.
-- Logs do host vão pro stderr dele; erros de conexão aparecem no painel e
-  no console do service worker (`chrome://extensions` → "service worker").
+The `atualizar-exportacao` command writes only to `/home/<user>/chat_<chatName>`. The request cannot supply a destination path. The host writes logs to standard error and records only the command type, ID, and success status. It does not log conversation content.
 
-## Fluxo com tmux (opcional)
+### Troubleshooting
 
-O desenho que motivou o comando externo: um painel monitorando o arquivo
-de exportação, outro com terminal normal, e teclas pra enviar mensagem e
-atualizar a exportação sem sair do tmux.
+- **The popup displays “Host Dart não conectado.”** Confirm that the installer completed successfully and that `native-host/build/` is still at the registered path. Reload the extension.
+- **The browser reports `Specified native messaging host not found`.** Rerun the installer without `sudo` using the account that runs the browser. Check that the extension ID at `chrome://extensions` is `nndpbiaghphiifikbankebnejmnkbkpe`. For Flatpak or Snap, confirm that the installer registered the host in the browser's own area under `~/.var/app/...` or `~/snap/...`. If you use a custom `--user-data-dir`, confirm that the manifest is in `NativeMessagingHosts/` within that directory.
+- **curl cannot connect on port `8765`.** The host runs only while the extension is connected to it. Make sure the browser is open and the extension is loaded, then check with `curl http://127.0.0.1:8765/health`.
+- **A command reports a permission error.** Open the popup and click **Permitir comando externo nas páginas**.
+- **You need connection logs.** The host logs to standard error. Connection errors also appear in the popup and in the console for the extension's service worker, accessible from `chrome://extensions`.
 
-Monitorar o arquivo (o `tail -F` segue pelo nome e mostra o conteúdo novo
-cada vez que a exportação sobrescreve o arquivo):
+## Optional tmux workflow
+
+Use one pane to monitor the export file and another as a regular terminal. You can bind keys to send messages and refresh the export from tmux.
+
+To monitor the export, use `tail -F`. It follows the filename and displays the new content each time an export replaces the file.
 
 ```bash
 tail -n +1 -F ~/chat_Muse
 ```
 
-Atualizar a exportação com uma tecla, no `~/.tmux.conf` (o `-b` roda em
-background pra não travar o tmux enquanto a exportação rola a conversa):
+To refresh the export with a key press, add a binding to `~/.tmux.conf`. The `-b` option runs the command in the background so tmux remains responsive during the export.
 
 ```tmux
 bind-key e run-shell -b 'curl -sS -X POST http://127.0.0.1:8765/atualizar-exportacao >/dev/null'
-# ou sem prefixo:
+# Alternatively, bind F9 directly without a prefix.
 bind-key -n F9 run-shell -b 'curl -sS -X POST http://127.0.0.1:8765/atualizar-exportacao >/dev/null'
 ```
 
-Enviar mensagem sem sair do tmux: um popup como caixa de entrada. Script
-`~/bin/chat-input.sh`:
+To send messages through a tmux popup, save this script as `~/bin/chat-input.sh`.
 
 ```bash
 #!/usr/bin/env bash
@@ -481,25 +344,26 @@ if ! jq -n --arg texto "$texto" '{texto: $texto}' |
        -H 'Content-Type: application/json' \
        --data-binary @- >/dev/null; then
   echo
-  echo 'Falhou ao enviar. Aperte qualquer tecla pra fechar.'
+  echo 'Unable to send the message. Press any key to close.'
   read -n 1 -s
 fi
 ```
+
+Make the script executable:
 
 ```bash
 chmod +x ~/bin/chat-input.sh
 ```
 
+Add this binding to `~/.tmux.conf`:
+
 ```tmux
 bind-key m display-popup -E -w 80% -h 3 '~/bin/chat-input.sh'
 ```
 
-`prefix + m`, digita, Enter — a mensagem cai no chat e o popup fecha. O
-`jq` monta o JSON, então aspas e `$(...)` no texto vão escapados; sem
-`jq`, o endpoint também aceita texto puro (`--data-binary "$texto"`).
+Press your tmux prefix followed by `m`, type the message, and press Enter. The script submits the message to the chat and closes the popup. `jq` encodes the input as JSON, including quotes and literal text such as `$(...)`. If you do not use `jq`, the endpoint also accepts plain text with `--data-binary "$texto"`.
 
-E pra operar a sessão headless (sem attach): crie detached com tamanho
-fixo, guarde os `pane_id`, e controle com `send-keys`/`capture-pane`:
+To operate without an attached client, create a detached session with fixed dimensions, capture the pane IDs, and use `send-keys` and `capture-pane`.
 
 ```bash
 esq=$(tmux new-session -d -P -F '#{pane_id}' -s meu-chat -n monitor \
@@ -507,59 +371,42 @@ esq=$(tmux new-session -d -P -F '#{pane_id}' -s meu-chat -n monitor \
 dir=$(tmux split-window -h -P -F '#{pane_id}' -t "$esq")
 
 tmux send-keys -t "$dir" 'curl -X POST http://127.0.0.1:8765/atualizar-exportacao' Enter
-tmux capture-pane -p -t "$esq"          # lê o painel da esquerda
-tmux capture-pane -p -S -200 -t "$dir"  # com histórico
-tmux attach -t meu-chat                 # entra pra olhar (Ctrl-b d sai)
+tmux capture-pane -p -t "$esq"          # Read the left pane.
+tmux capture-pane -p -S -200 -t "$dir"  # Include scrollback.
+tmux attach -t meu-chat                 # View the session. Press Ctrl-b, then d to detach.
 tmux kill-session -t meu-chat
 ```
 
-Popup e `bind-key` precisam de um cliente anexado; headless, chame os
-`curl` direto ou via `send-keys`. Se você configurou o token (recomendado,
-ver [Segurança](#segurança)), acrescente `-H "X-Token: $SEU_TOKEN"` nos
-`curl` dos binds e do script do popup.
+The popup and key bindings require an attached client. In a detached session, call curl directly or through `send-keys`. If you configured a token, add `-H "X-Token: $SEU_TOKEN"` to the curl requests in the bindings and popup script. See [Security](#security).
 
-## Como ela encontra as mensagens
+## How the extension finds messages
 
-O scraper procura marcações comuns de mensagem (`data-message-author-role`,
-`data-message-id`, `data-testid="conversation-turn"`, `data-testid`
-contendo "message", `role="article"`, elementos `article` e classes
-contendo "message", "chat-bubble", "bubble" ou "turn"), remove botões,
-navegação, a caixa de composição e rótulos curtos de autor, elimina cópias
-aninhadas e quase-duplicadas, e tenta identificar quem falou e o horário
-pelos atributos, classes ou rótulos. Se não reconhecer nenhum elemento de
-mensagem, exporta os blocos de texto da página e avisa (`metodo` na
-resposta, mensagem no painel).
+The extension looks for common message markers, including `data-message-author-role`, `data-message-id`, `data-testid="conversation-turn"`, `data-testid` values containing `message`, `role="article"`, `article` elements, and class names containing `message`, `chat-bubble`, `bubble`, or `turn`. It removes buttons, navigation controls, the composer, and short speaker labels. It filters out nested and near-duplicate copies, then uses attributes, classes, and labels to infer speakers and timestamps.
 
-A mesma lógica de leitura/formatação e de envio é compartilhada entre o
-painel e o comando externo (`shared.js`), então exportar pelo painel e
-pelo `atualizar-exportacao` produzem o mesmo conteúdo.
+If it cannot identify any message elements, it exports the page's text blocks. This fallback is reported in the popup or in the response's `metodo` field.
 
-## Limites
+The popup and external commands share the same extraction, formatting, and message sending logic in `shared.js`. An export from the popup contains the same conversation content as an export through `atualizar-exportacao`.
 
-- O navegador bloqueia extensões em páginas `chrome://` e na Chrome Web
-  Store.
-- Só dá pra exportar mensagens que a página realmente carrega. A rolagem
-  automática ajuda, mas se a conversa só carrega mensagens antigas quando
-  você rola pra cima manualmente, role pra cima primeiro e depois exporte.
-- A identificação de quem falou é uma estimativa; quem não for reconhecido
-  sai como `"unknown"` (JSON) / `Desconhecido` (Markdown e texto).
-- O comando externo só funciona com o navegador aberto, a extensão
-  carregada e a permissão de páginas concedida — e mira na aba ativa/de
-  chat, salvo `urlContains`/`tabId` explícitos.
-- O arquivo de exportação deriva do título do chat: títulos iguais colidem
-  no mesmo `chat_<nome>` (um sobrescreve o outro) e mudar o título muda o
-  arquivo. Use `nomeDoChat` explícito pra separar ou fixar o nome.
+## Limitations
 
-## Estrutura do projeto
+- The browser blocks extensions on `chrome://` pages and in the Chrome Web Store.
+- The extension can export only messages the page loads. If earlier messages load only when you scroll up manually, scroll up before exporting.
+- Speaker detection is approximate. The export labels an unidentified speaker as `"unknown"` in JSON and `Desconhecido` in Markdown and plain text.
+- External commands require an open browser, a loaded extension, and page access. Specify `urlContains` or `tabId` to override the default tab selection.
+- Chat titles that resolve to the same filename overwrite the same export. Changing the chat title changes the default filename. Use `nomeDoChat` to distinguish chats or keep a filename stable.
 
-```
-manifest.json                  extensão (MV3), ID fixo via "key"
-popup.html / popup.js          painel: exportar, enviar, estado do host
-shared.js                      leitura/formatação da conversa e envio no chat
-background.js                  service worker: conexão com o host e comandos
-tools/generate_icons.py        gera os ícones PNG (não versionados)
-native-host/bin/host.dart      host de Native Messaging + endpoint HTTP local
-native-host/install/           instaladores Linux, macOS e Windows
-```
+## Project structure
 
-Licença: MIT (ver `LICENSE`).
+| Path | Purpose |
+| --- | --- |
+| `manifest.json` | Manifest V3 configuration and fixed extension ID through the `key` field. |
+| `popup.html` and `popup.js` | Popup for exporting, sending messages, and viewing host status. |
+| `shared.js` | Shared code for extracting and formatting conversations and sending messages. |
+| `background.js` | Service worker that manages the connection to the host and handles commands. |
+| `tools/generate_icons.py` | Generates the PNG icons, which the repository does not track. |
+| `native-host/bin/host.dart` | Dart Native Messaging host and local HTTP endpoint. |
+| `native-host/install/` | Installers for Linux, macOS, and Windows. |
+
+## License
+
+MIT. See [LICENSE](LICENSE).
