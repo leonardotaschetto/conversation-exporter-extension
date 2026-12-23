@@ -167,10 +167,12 @@ o mesmo segredo.
   `XDG_CONFIG_HOME`. Confira se o ID em `chrome://extensions` é
   `nndpbiaghphiifikbankebnejmnkbkpe`. Se o navegador usa
   `--user-data-dir` personalizado, o manifesto precisa ficar em
-  `NativeMessagingHosts/` dentro daquele diretório. Navegadores Flatpak ou
-  Snap podem bloquear a execução do host por causa do sandbox; nesses casos,
-  a instalação nativa do navegador (`.deb`/`.rpm`/pacote da distro) é o
-  caminho confiável.
+  `NativeMessagingHosts/` dentro daquele diretório. Em navegador Flatpak ou
+  Snap, o sandbox não enxerga o executável na pasta do projeto, então o
+  instalador copia o host pra dentro da área do próprio navegador
+  (`~/.var/app/<id-do-navegador>/config/.../NativeMessagingHosts/`) e aponta
+  o manifesto pra essa cópia; ao atualizar o host, rode o instalador de novo
+  pra renovar a cópia.
 - `curl` não conecta na 8765: o host só roda enquanto a extensão está
   conectada nele — ou seja, com o Chrome aberto e a extensão carregada.
 - Comando volta com erro de permissão: abra o painel e clique em

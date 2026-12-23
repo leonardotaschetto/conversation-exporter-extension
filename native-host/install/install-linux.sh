@@ -44,12 +44,14 @@ json_escape() {
 }
 
 BASES=()
+BASE_KINDS=()
 add_base() {
-  local candidate="$1" existing
+  local candidate="$1" kind="${2:-native}" existing
   for existing in "${BASES[@]+"${BASES[@]}"}"; do
     [[ "$existing" == "$candidate" ]] && return 0
   done
   BASES+=("$candidate")
+  BASE_KINDS+=("$kind")
 }
 
 # Chrome e Chromium estáveis são registrados sempre. Os demais navegadores e
@@ -80,9 +82,12 @@ do
   [[ -d "$CONFIG_HOME/$relative" ]] && add_base "$CONFIG_HOME/$relative"
 done
 
-# Flatpak e Snap guardam a configuração em outro lugar. Registrar lá também
-# ajuda quando o pacote tem acesso ao executável; se o sandbox bloquear a
-# execução, o erro muda e a saída abaixo deixa isso explícito.
+# Flatpak e Snap guardam a configuração em outro lugar e, crucialmente, o
+# sandbox não enxerga o executável compilado na pasta do projeto. Só colocar
+# o manifesto lá dentro não basta: o campo "path" apontaria pra fora do
+# sandbox e o navegador responde "native messaging host not found". Por isso
+# esses registros são marcados como "sandbox" e, mais abaixo, o executável é
+# copiado pra dentro da área do próprio navegador.
 SANDBOXED=0
 for pair in \
   "$HOME/.var/app/com.google.Chrome|$HOME/.var/app/com.google.Chrome/config/google-chrome" \
@@ -96,21 +101,41 @@ do
   app_dir="${pair%%|*}"
   base="${pair#*|}"
   if [[ -d "$app_dir" ]]; then
-    add_base "$base"
+    add_base "$base" sandbox
     SANDBOXED=1
   fi
 done
 
 MANIFESTS=()
-for base in "${BASES[@]}"; do
+for index in "${!BASES[@]}"; do
+  base="${BASES[$index]}"
+  kind="${BASE_KINDS[$index]}"
   dir="$base/NativeMessagingHosts"
   manifest="$dir/$HOST_NAME.json"
   mkdir -p "$dir"
+
+  exe_path="$EXE"
+  if [[ "$kind" == "sandbox" ]]; then
+    # Copia o executável pra dentro da área que o navegador sandboxed
+    # enxerga e aponta o manifesto pra cópia. A troca é atômica (mv) pra
+    # não falhar se uma cópia anterior ainda estiver rodando.
+    exe_path="$dir/$HOST_NAME"
+    cp "$EXE" "$exe_path.tmp.$$"
+    chmod +x "$exe_path.tmp.$$"
+    mv -f "$exe_path.tmp.$$" "$exe_path"
+    # O host lê token.txt ao lado do executável; leva junto se existir.
+    if [[ -f "$BUILD_DIR/token.txt" ]]; then
+      cp "$BUILD_DIR/token.txt" "$dir/token.txt"
+      chmod 600 "$dir/token.txt"
+    fi
+    echo "Executável copiado para dentro do sandbox: $exe_path"
+  fi
+
   cat > "$manifest" <<JSON
 {
   "name": "$HOST_NAME",
   "description": "Host Dart da extensão Conversation Exporter",
-  "path": "$(json_escape "$EXE")",
+  "path": "$(json_escape "$exe_path")",
   "type": "stdio",
   "allowed_origins": ["chrome-extension://$(json_escape "$EXTENSION_ID")/"]
 }
@@ -133,8 +158,9 @@ echo "Configuração do navegador: $CONFIG_HOME"
 echo "ID permitido: $EXTENSION_ID"
 echo "Executável: $EXE"
 if [[ "$SANDBOXED" -eq 1 ]]; then
-  echo "Aviso: navegador Flatpak/Snap detectado. Se ele continuar sem conectar,"
-  echo "o sandbox pode estar impedindo a execução do host fora do pacote."
+  echo "Navegador Flatpak/Snap detectado: o executável foi copiado pra dentro"
+  echo "da área do navegador, porque o sandbox não enxerga a pasta do projeto."
+  echo "Ao atualizar o host, rode este instalador de novo pra renovar a cópia."
 fi
 echo
 echo "Pronto. Recarregue a extensão em chrome://extensions (ou brave://extensions,"
